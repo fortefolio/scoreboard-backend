@@ -165,4 +165,19 @@ BEGIN
     IF v_card_title IS DISTINCT FROM 'Yellow Card: Famalicão' THEN
         RAISE EXCEPTION 'Expected Yellow Card: Famalicão, got %', v_card_title;
     END IF;
+
+    -- 7. Football period_change event preserves string period ('2ª Parte') instead of resetting to 1
+    INSERT INTO public.match_events (match_id, event_data)
+    VALUES (
+        v_null_init_match_id,
+        '{"type":"period_change","period":"2ª Parte","elapsed_seconds":2700}'::jsonb
+    );
+
+    IF (
+        SELECT scores->'football'->>'period'
+        FROM public.matches
+        WHERE id = v_null_init_match_id
+    ) IS DISTINCT FROM '2ª Parte' THEN
+        RAISE EXCEPTION 'Expected period_change to preserve 2ª Parte';
+    END IF;
 END $$;

@@ -2,26 +2,36 @@
 --   1. handle_umpire_invitation skips self-assigned organizer on INSERT
 --   2. handle_match_score_update_notification ignores clock-only updates
 --   3. handle_match_score_update_notification creates milestone rows vs live-collapse rows
+--   4. NULL -> 0-0 score initialization does not create a false score_update notification
+--   5. Football card notifications use only the booked team name
+--   6. Following a user (entity_type = 'user') notifies on organizer matches
 
 DO $$
 DECLARE
     v_org_id UUID := gen_random_uuid();
     v_follower_id UUID := gen_random_uuid();
+    v_user_follower_id UUID := gen_random_uuid();
     v_fb_match_id UUID := gen_random_uuid();
     v_bb_match_id UUID := gen_random_uuid();
+    v_null_init_match_id UUID := gen_random_uuid();
     v_self_invite_count INT;
     v_clock_notif_count INT;
     v_goal_notif_count INT;
     v_bb_notif_count INT;
     v_bb_collapse_key TEXT;
+    v_null_init_count INT;
+    v_card_title TEXT;
+    v_user_follow_notif_count INT;
 BEGIN
     INSERT INTO auth.users (id, email) VALUES
         (v_org_id, 'org@test.local'),
-        (v_follower_id, 'follower@test.local');
+        (v_follower_id, 'follower@test.local'),
+        (v_user_follower_id, 'user_follower@test.local');
 
     INSERT INTO public.users (id, email, username, subscription_tier) VALUES
         (v_org_id, 'org@test.local', 'org_ci', 'pro'),
-        (v_follower_id, 'follower@test.local', 'follower_ci', 'free')
+        (v_follower_id, 'follower@test.local', 'follower_ci', 'free'),
+        (v_user_follower_id, 'user_follower@test.local', 'user_follower_ci', 'free')
     ON CONFLICT (id) DO NOTHING;
 
     -- 1. Creating a match with umpire_id = organizer_id must NOT notify organizer
@@ -108,5 +118,51 @@ BEGIN
 
     IF v_bb_collapse_key IS DISTINCT FROM ('match_' || v_bb_match_id::text || '_live') THEN
         RAISE EXCEPTION 'Unexpected collapse_key: %', v_bb_collapse_key;
+    END IF;
+
+    -- 5 & 6. User follow + NULL -> 0-0 init suppression + single-team card title
+    INSERT INTO public.follows (user_id, entity_type, entity_id)
+    VALUES (v_user_follower_id, 'user', v_org_id);
+
+    INSERT INTO public.matches (id, organizer_id, umpire_id, sport_type, status, participants, scores)
+    VALUES (
+        v_null_init_match_id,
+        v_org_id,
+        v_org_id,
+        'Football',
+        'ongoing',
+        '[{"name":"Benfica"},{"name":"Famalicão"}]'::jsonb,
+        NULL
+    );
+
+    -- Initializing NULL scores to 0-0 / 0 cards must NOT trigger a notification
+    UPDATE public.matches
+    SET scores = '{"current":{"home":0,"away":0},"football":{"goals":[0,0],"period":"1ª Parte","elapsed_seconds":0,"is_clock_running":true,"yellow_cards":{"home":0,"away":0},"red_cards":{"home":0,"away":0}}}'::jsonb
+    WHERE id = v_null_init_match_id;
+
+    SELECT COUNT(*) INTO v_null_init_count
+    FROM public.notifications
+    WHERE user_id = v_user_follower_id AND (data->>'match_id') = v_null_init_match_id::text;
+
+    IF v_null_init_count <> 0 THEN
+        RAISE EXCEPTION 'Expected 0 notifications on NULL->0-0 init, got %', v_null_init_count;
+    END IF;
+
+    -- Away yellow card must notify user-follower with only the booked team name
+    UPDATE public.matches
+    SET scores = '{"current":{"home":0,"away":0},"football":{"goals":[0,0],"period":"1ª Parte","elapsed_seconds":120,"is_clock_running":true,"yellow_cards":{"home":0,"away":1},"red_cards":{"home":0,"away":0}}}'::jsonb
+    WHERE id = v_null_init_match_id;
+
+    SELECT COUNT(*), MAX(title)
+    INTO v_user_follow_notif_count, v_card_title
+    FROM public.notifications
+    WHERE user_id = v_user_follower_id AND (data->>'match_id') = v_null_init_match_id::text;
+
+    IF v_user_follow_notif_count <> 1 THEN
+        RAISE EXCEPTION 'Expected 1 user-follow card notification, got %', v_user_follow_notif_count;
+    END IF;
+
+    IF v_card_title IS DISTINCT FROM 'Yellow Card: Famalicão' THEN
+        RAISE EXCEPTION 'Expected Yellow Card: Famalicão, got %', v_card_title;
     END IF;
 END $$;

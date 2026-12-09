@@ -461,3 +461,21 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/delete-account/deno.json"
 entrypoint = "./functions/delete-account/index.ts"
+
+[functions.tournament-signup]
+enabled = true
+verify_jwt = false
+import_map = "./functions/tournament-signup/deno.json"
+entrypoint = "./functions/tournament-signup/index.ts"
+
+[functions.create-checkout-session]
+enabled = true
+verify_jwt = true
+import_map = "./functions/create-checkout-session/deno.json"
+entrypoint = "./functions/create-checkout-session/index.ts"
+
+[functions.create-portal-session]
+enabled = true
+verify_jwt = true
+import_map = "./functions/create-portal-session/deno.json"
+entrypoint = "./functions/create-portal-session/index.ts"

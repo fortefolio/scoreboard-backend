@@ -48,8 +48,21 @@ Handles asynchronous payment lifecycle webhooks from Stripe:
 - Retrieves or generates the Stripe Customer ID.
 - Returns: `{ url: string }` directing the user to the self-service Stripe Customer Portal.
 
-### `fcm-push`
-- Sends push notifications to iOS and Android devices via Firebase Cloud Messaging HTTP v1 API when followed matches score or conclude.
+### `fcm-notifications`
+- Dispatches push notifications to iOS (APNs HTTP/2) and Android (FCM HTTP v1) devices when unread notifications are inserted or updated in `public.notifications`, and prunes invalid tokens from `user_tokens`.
+
+### `delete-account`
+- Authenticated GDPR Article 17 endpoint. Runs active-tournament/match preflight checks, cancels active Stripe subscriptions, revokes Apple tokens (when configured/provided), and executes `delete_user_account()`.
+
+### `generate-tournament-bracket` & `advance-to-knockout`
+- Organizer-only endpoints that generate single-elimination, double-elimination, or group-stage fixtures (`matches`) and advance group winners to knockout rounds using `group_standings`.
+
+### `finalize-match`
+- Organizer or accepted-umpire endpoint that validates match completion rules across all 6 supported sports, atomically marks the match `completed`, and advances winners/losers in brackets via `set_match_participant_slot`.
+
+### `tournament-signup` & `send-signup-email`
+- `tournament-signup` (`verify_jwt = false`): Public endpoint with Cloudflare Turnstile verification, IP/email rate limiting, and double-opt-in confirmation emails via Resend.
+- `send-signup-email`: Internal `pg_net` webhook triggered once a participant's `confirmation_status` is `confirmed`.
 
 ---
 

@@ -48,15 +48,11 @@ SELECT redeem_voucher('BETA-CLUB-60D');
 
 In compliance with the General Data Protection Regulation (GDPR), users have the right to permanently erase their account and personal data.
 
-### Deletion RPC: `delete_user_account`
-When a user triggers account deletion (via Web or Mobile settings):
-1. **Cancellation of Active Stripe Billing**:
-   - Backend or Edge Function cancels any active subscription in Stripe via API to prevent further recurring charges.
-2. **Database Cascade Erasure**:
-   - Deletes all user-owned records in `follows`, `voucher_redemptions`, `subscriptions`, `match_events`, `tournament_participants`.
-   - Nullifies organizer/umpire references where historical integrity requires preserving anonymous scores, or cascades deletions according to foreign key constraints:
-     ```sql
-     DELETE FROM auth.users WHERE id = auth.uid();
-     ```
-3. **Audit Logging**:
-   - No personally identifiable information (PII) is retained post-deletion.
+### Deletion Edge Function (`delete-account`) & RPC (`delete_user_account`)
+When a user triggers account deletion (via Web or Mobile settings), the client invokes the `delete-account` Edge Function:
+1. **Preflight & Cancellation of Active Billing / OAuth**:
+   - Verifies the user has no `pending`/`ongoing` tournaments or `scheduled`/`ongoing` matches.
+   - Cancels any active Stripe subscriptions via the Stripe API before severing the `user_id ↔ stripe_customer_id` mapping.
+   - Revokes Apple Sign-In tokens when an Apple identity and credentials/token are present.
+2. **Database Anonymization & Erasure (`delete_user_account` RPC)**:
+   - Unassigns `umpire_id`, deletes `user_tokens`, `notifications`, and `follows`, scrubs `tournament_participants` PII matching the user's email, anonymizes `public.users` (`former_player_<hash>`, `deleted_at = NOW()`) to preserve opponent/bracket history, and permanently deletes the `auth.users` row.

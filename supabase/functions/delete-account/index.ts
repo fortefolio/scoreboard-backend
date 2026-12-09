@@ -7,6 +7,66 @@ import { AppError, handleEdgeError, jsonError, jsonResponse } from "../_shared/e
 
 const ACTIVE_STRIPE_STATUSES = ["active", "trialing", "past_due", "incomplete", "unpaid"]
 
+async function revokeAppleTokensIfPresent(
+  user: { identities?: Array<{ provider?: string }>; user_metadata?: Record<string, any> },
+  appleAuthorizationCode?: string
+) {
+  const hasAppleIdentity = Boolean(user.identities?.some((i) => i.provider === "apple"))
+  if (!hasAppleIdentity) return
+
+  const appleClientId =
+    Deno.env.get("APPLE_CLIENT_ID") ?? Deno.env.get("APPLE_BUNDLE_ID") ?? "dev.goncaloforte.scoreboard"
+  const appleClientSecret =
+    Deno.env.get("APPLE_CLIENT_SECRET") ?? Deno.env.get("SUPABASE_AUTH_EXTERNAL_APPLE_SECRET")
+  if (!appleClientSecret) return
+
+  let refreshToken: string | undefined =
+    typeof user.user_metadata?.apple_refresh_token === "string"
+      ? user.user_metadata.apple_refresh_token
+      : undefined
+
+  try {
+    if (!refreshToken && appleAuthorizationCode) {
+      const tokenBody = new URLSearchParams({
+        client_id: appleClientId,
+        client_secret: appleClientSecret,
+        code: appleAuthorizationCode,
+        grant_type: "authorization_code",
+      })
+      const tokenRes = await fetch("https://appleid.apple.com/auth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: tokenBody,
+      })
+      if (tokenRes.ok) {
+        const tokenJson = await tokenRes.json().catch(() => ({}))
+        if (typeof tokenJson?.refresh_token === "string") {
+          refreshToken = tokenJson.refresh_token
+        }
+      }
+    }
+
+    if (refreshToken) {
+      const revokeBody = new URLSearchParams({
+        client_id: appleClientId,
+        client_secret: appleClientSecret,
+        token: refreshToken,
+        token_type_hint: "refresh_token",
+      })
+      const revokeRes = await fetch("https://appleid.apple.com/auth/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: revokeBody,
+      })
+      if (!revokeRes.ok) {
+        console.warn("[delete-account] Apple token revoke returned status:", revokeRes.status)
+      }
+    }
+  } catch (err) {
+    console.warn("[delete-account] Apple token revocation failed:", err)
+  }
+}
+
 serve(async (req) => {
   const preflight = handleCorsPreflight(req)
   if (preflight) return preflight
@@ -104,6 +164,12 @@ serve(async (req) => {
           .eq("id", sub.id)
       }
     }
+
+    const reqBody = await req.json().catch(() => ({}))
+    const appleAuthorizationCode =
+      typeof reqBody?.appleAuthorizationCode === "string" ? reqBody.appleAuthorizationCode : undefined
+
+    await revokeAppleTokensIfPresent(user, appleAuthorizationCode)
 
     // Execute the GDPR anonymization + auth.users deletion RPC as the authenticated user
     const userClient = createClient(supabaseUrl, anonKey, {

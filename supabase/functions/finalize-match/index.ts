@@ -22,17 +22,24 @@ function assertValidScores(p1: unknown, p2: unknown): [number, number] {
   return [p1, p2]
 }
 
+function normalizeSportKey(sport: string | null | undefined): string {
+  return String(sport ?? "").toLowerCase().trim().replace(/\s+/g, "_")
+}
+
 function validateMatchCompletion(
-  sportType: string,
+  rawSportType: string,
   setHistory: SetEntry[],
-  rules: Record<string, any>
-): { t1Sets: number; t2Sets: number; winnerIdx: number } {
+  rules: Record<string, any>,
+  allowDraw = false
+): { t1Sets: number; t2Sets: number; winnerIdx: number | null } {
   if (setHistory.length === 0) {
     throw new AppError(400, "Invalid request: setHistory cannot be empty.")
   }
 
-  // Points/goals-based sports (Football, Basketball)
-  if (sportType === "football" || sportType === "basketball") {
+  const sportType = normalizeSportKey(rawSportType)
+
+  // Points/goals-based sports (Football, Futsal, Basketball)
+  if (sportType === "football" || sportType === "futsal" || sportType === "basketball") {
     let t1Total = 0
     let t2Total = 0
     for (const entry of setHistory) {
@@ -41,6 +48,9 @@ function validateMatchCompletion(
       t2Total += p2
     }
     if (t1Total === t2Total) {
+      if (allowDraw) {
+        return { t1Sets: t1Total, t2Sets: t2Total, winnerIdx: null }
+      }
       throw new AppError(400, `Cannot finalize a tied ${sportType} match (${t1Total}-${t2Total}) for bracket advancement.`)
     }
     return {
@@ -50,8 +60,10 @@ function validateMatchCompletion(
     }
   }
 
-  // Set-based sports (Tennis, Padel, Volleyball, Beach Volleyball)
-  const maxSets = Number(rules.max_sets) || (sportType === "beach_volleyball" ? 3 : 3)
+  // Set-based sports (Tennis, Padel, Volleyball, Beach Volleyball, Pickleball, Badminton, Table Tennis)
+  const defaultMaxSets =
+    sportType === "table_tennis" ? 5 : 3
+  const maxSets = Number(rules.max_sets) || defaultMaxSets
   const setsToWin = Math.ceil(maxSets / 2)
   let t1Sets = 0
   let t2Sets = 0
@@ -94,11 +106,26 @@ function validateMatchCompletion(
       else t2Sets++
     }
   } else {
-    // Volleyball & Beach Volleyball
-    const defaultTarget = sportType === "beach_volleyball" ? 21 : 25
+    // Rally-set sports: Volleyball, Beach Volleyball, Pickleball, Badminton, Table Tennis
+    const defaultTarget =
+      sportType === "pickleball" || sportType === "table_tennis"
+        ? 11
+        : sportType === "beach_volleyball" || sportType === "badminton"
+        ? 21
+        : 25
+    const defaultDeciding =
+      sportType === "pickleball" || sportType === "table_tennis"
+        ? 11
+        : sportType === "badminton"
+        ? 21
+        : 15
     const regularTarget = Number(rules.points_per_set) || defaultTarget
-    const decidingTarget = Number(rules.deciding_set_points) || 15
-    const cap = rules.point_cap ? Number(rules.point_cap) : undefined
+    const decidingTarget = Number(rules.deciding_set_points) || defaultDeciding
+    const cap = rules.point_cap
+      ? Number(rules.point_cap)
+      : sportType === "badminton"
+      ? 30
+      : undefined
 
     for (let i = 0; i < setHistory.length; i++) {
       const [p1, p2] = assertValidScores(setHistory[i].team1, setHistory[i].team2)
@@ -169,9 +196,23 @@ serve(async (req) => {
       return jsonError(401, "Invalid or expired auth token", corsHeaders)
     }
 
-    const { matchId, setHistory } = await req.json()
-    if (!matchId || !Array.isArray(setHistory)) {
-      throw new AppError(400, "Invalid request: matchId and setHistory are required.")
+    const body = await req.json()
+    const matchId = body?.matchId
+    const isWalkover = Boolean(body?.walkover)
+    const walkoverWinnerIdx = body?.winnerIndex
+    const walkoverReason =
+      typeof body?.walkoverReason === "string" ? body.walkoverReason.trim().slice(0, 200) : undefined
+    const setHistory = body?.setHistory
+
+    if (!matchId) {
+      throw new AppError(400, "Invalid request: matchId is required.")
+    }
+    if (isWalkover) {
+      if (walkoverWinnerIdx !== 0 && walkoverWinnerIdx !== 1) {
+        throw new AppError(400, "Invalid walkover: winnerIndex must be 0 or 1.")
+      }
+    } else if (!Array.isArray(setHistory)) {
+      throw new AppError(400, "Invalid request: setHistory is required.")
     }
 
     // Fetch Match and Tournament Rules
@@ -199,6 +240,9 @@ serve(async (req) => {
     if (match.status === "completed") {
       return jsonError(409, "Conflict: Match is already completed", corsHeaders)
     }
+    if (match.status === "cancelled") {
+      return jsonError(409, "Conflict: Cannot finalize a cancelled match", corsHeaders)
+    }
 
     // Priority: Match settings > Tournament Round overrides > Tournament Default settings
     const tournamentSettings = match.tournaments?.settings || {}
@@ -208,32 +252,55 @@ serve(async (req) => {
         : tournamentSettings.overrides?.[match.round_number] ||
           tournamentSettings.default || { max_sets: 3, points_per_set: 25 }
 
-    // 2. BACKEND VALIDATION (sport-aware)
-    const { t1Sets, t2Sets, winnerIdx } = validateMatchCompletion(
-      match.sport_type,
-      setHistory,
-      rules
-    )
+    let t1Sets = 0
+    let t2Sets = 0
+    let winnerIdx: number | null = null
+
+    if (isWalkover) {
+      winnerIdx = walkoverWinnerIdx
+    } else {
+      const validated = validateMatchCompletion(
+        match.sport_type,
+        setHistory,
+        rules,
+        Boolean(match.group_label)
+      )
+      t1Sets = validated.t1Sets
+      t2Sets = validated.t2Sets
+      winnerIdx = validated.winnerIdx
+    }
 
     // 3. SECURE ADVANCEMENT
-    const loserIdx = winnerIdx === 0 ? 1 : 0
-    const winner = match.participants?.[winnerIdx]
-    const loser = match.participants?.[loserIdx]
+    const loserIdx = winnerIdx === null ? null : winnerIdx === 0 ? 1 : 0
+    const winner = winnerIdx !== null ? match.participants?.[winnerIdx] : null
+    const loser = loserIdx !== null ? match.participants?.[loserIdx] : null
 
-    if (!winner) {
+    if (!isWalkover && winnerIdx !== null && !winner) {
       throw new AppError(400, "Could not determine winner from participants list.")
     }
+    if (isWalkover && !winner) {
+      throw new AppError(400, "Could not determine walkover winner from participants list.")
+    }
+
+    const updatedScores = isWalkover
+      ? {
+          ...(match.scores || {}),
+          walkover: true,
+          winner_index: winnerIdx,
+          ...(walkoverReason ? { walkover_reason: walkoverReason } : {}),
+        }
+      : {
+          ...(match.scores || {}),
+          final_history: setHistory,
+          final_sets: [t1Sets, t2Sets],
+        }
 
     // Atomic conditional update prevents TOCTOU race where two concurrent requests both see non-completed
     const { data: updatedMatch, error: updateError } = await supabase
       .from("matches")
       .update({
         status: "completed",
-        scores: {
-          ...match.scores,
-          final_history: setHistory,
-          final_sets: [t1Sets, t2Sets],
-        },
+        scores: updatedScores,
       })
       .eq("id", matchId)
       .neq("status", "completed")

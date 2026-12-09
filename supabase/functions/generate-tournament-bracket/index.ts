@@ -67,8 +67,47 @@ Deno.serve(async (req) => {
     const matchesToCreate: any[] = []
     const type = settings?.stage_1?.type || "bracket"
 
+    // --- STAGE 1: LEAGUE (FULL ROUND ROBIN WITH BERGER MATCHDAYS) ---
+    if (type === "league") {
+      if (limitedParticipants.length > 32) {
+        throw new AppError(400, "League tournaments support a maximum of 32 teams.")
+      }
+
+      const roster = [...limitedParticipants]
+      if (roster.length % 2 === 1) {
+        roster.push(null) // BYE slot
+      }
+
+      const n = roster.length
+      const numRounds = n - 1
+      const half = n / 2
+
+      for (let r = 0; r < numRounds; r++) {
+        let matchOrder = 1
+        for (let i = 0; i < half; i++) {
+          const home = roster[i]
+          const away = roster[n - 1 - i]
+          if (home && away) {
+            matchesToCreate.push({
+              tournament_id,
+              organizer_id,
+              sport_type,
+              group_label: "League",
+              round_number: r + 1,
+              match_order: matchOrder++,
+              participants: [home, away],
+              status: "scheduled",
+              bracket_type: "main",
+            })
+          }
+        }
+        // Rotate all teams except index 0
+        const last = roster.pop()
+        roster.splice(1, 0, last)
+      }
+    }
     // --- STAGE 1: GROUPS (ROUND ROBIN) ---
-    if (type === "groups") {
+    else if (type === "groups") {
       const teamsPerGroup = 4
       const numGroups = Math.ceil(limitedParticipants.length / teamsPerGroup)
 

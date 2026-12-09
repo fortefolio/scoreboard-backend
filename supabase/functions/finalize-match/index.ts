@@ -420,7 +420,7 @@ serve(async (req) => {
       }
     }
     // --- CASE C: SINGLE ELIMINATION / MAIN ---
-    else {
+    else if (!match.group_label && match.tournaments?.settings?.stage_1?.type !== "league") {
       const nextRound = match.round_number + 1
       const nextOrder = Math.ceil(match.match_order / 2)
       const { data: nextMatch } = await supabase

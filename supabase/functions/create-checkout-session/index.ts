@@ -63,16 +63,22 @@ serve(async (req) => {
     let customerId = subRecord?.stripe_customer_id
 
     if (!customerId) {
-      const existingCustomers = await stripe.customers.list({
-        email: user.email,
-        limit: 1,
-      })
-
-      if (existingCustomers.data.length > 0) {
-        customerId = existingCustomers.data[0].id
-      } else {
-        const newCust = await stripe.customers.create({
+      if (user.email) {
+        const existingCustomers = await stripe.customers.list({
           email: user.email,
+          limit: 1,
+        })
+        const matched = existingCustomers.data.find(
+          (c) => c.metadata?.supabase_user_id === user.id
+        )
+        if (matched) {
+          customerId = matched.id
+        }
+      }
+
+      if (!customerId) {
+        const newCust = await stripe.customers.create({
+          email: user.email || undefined,
           metadata: {
             supabase_user_id: user.id,
           },

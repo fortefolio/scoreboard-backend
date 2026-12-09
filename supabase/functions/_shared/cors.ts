@@ -1,4 +1,6 @@
 const DEFAULT_PROD_ORIGINS = [
+  "https://skorbrd.com",
+  "https://www.skorbrd.com",
   "https://score-board.net",
   "https://www.score-board.net",
 ];
@@ -19,8 +21,8 @@ export function getAllowedOrigins(): string[] {
         .filter(Boolean)
     : DEFAULT_PROD_ORIGINS;
 
-  const env = (Deno.env.get("ENVIRONMENT") ?? "development").toLowerCase();
-  if (env !== "production" && env !== "staging") {
+  const env = (Deno.env.get("ENVIRONMENT") ?? "production").toLowerCase();
+  if (env === "development" || env === "local") {
     return Array.from(new Set([...baseOrigins, ...DEV_ORIGINS]));
   }
   return Array.from(new Set(baseOrigins));

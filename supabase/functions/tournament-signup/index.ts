@@ -19,8 +19,12 @@ async function sha256Hex(input: string): Promise<string> {
 async function verifyTurnstile(token: string | undefined, remoteIp: string): Promise<boolean> {
   const secret = Deno.env.get("TURNSTILE_SECRET_KEY")
   if (!secret) {
-    // Turnstile not configured (e.g., local dev)
-    return true
+    const env = (Deno.env.get("ENVIRONMENT") ?? "production").toLowerCase()
+    if (env === "development" || env === "local") {
+      return true
+    }
+    console.error("TURNSTILE_SECRET_KEY is not configured in non-development environment")
+    return false
   }
   if (!token) return false
 
@@ -108,6 +112,7 @@ serve(async (req) => {
 
     const clientIp =
       req.headers.get("cf-connecting-ip") ??
+      req.headers.get("x-real-ip") ??
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
       "unknown"
 

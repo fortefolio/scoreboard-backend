@@ -57,6 +57,22 @@ serve(async (req) => {
       throw new AppError(400, "Invalid report reason.")
     }
 
+    const targetTable =
+      entityType === "match"
+        ? "matches"
+        : entityType === "tournament"
+        ? "tournaments"
+        : "users"
+    const { data: targetRow, error: targetErr } = await supabase
+      .from(targetTable)
+      .select("id")
+      .eq("id", entityId)
+      .maybeSingle()
+
+    if (targetErr || !targetRow) {
+      throw new AppError(404, "Reported item not found.")
+    }
+
     const { error: insertErr } = await supabase.from("content_reports").insert({
       reporter_id: user.id,
       entity_type: entityType,
@@ -68,6 +84,9 @@ serve(async (req) => {
     if (insertErr) {
       if (insertErr.code === "23505") {
         throw new AppError(409, "You have already reported this item.")
+      }
+      if (insertErr.message?.includes("RATE_LIMIT_EXCEEDED")) {
+        throw new AppError(429, "Too many reports submitted. Please try again later.")
       }
       console.error("[report-content] Insert failed:", insertErr)
       throw new AppError(500, "Could not submit report.")

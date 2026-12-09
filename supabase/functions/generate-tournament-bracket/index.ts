@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
 
     const { data: tournamentRecord, error: fetchError } = await supabase
       .from("tournaments")
-      .select("organizer_id, settings")
+      .select("organizer_id, settings, status")
       .eq("id", tournament_id)
       .single()
 
@@ -49,6 +49,18 @@ Deno.serve(async (req) => {
     }
     if (tournamentRecord.organizer_id !== user.id) {
       return jsonError(403, "Forbidden: Only the tournament organizer can generate brackets", corsHeaders)
+    }
+    if (tournamentRecord.status && tournamentRecord.status !== "pending") {
+      throw new AppError(409, "Bracket can only be generated for pending tournaments.")
+    }
+
+    const { count: existingMatchesCount } = await supabase
+      .from("matches")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", tournament_id)
+
+    if (existingMatchesCount && existingMatchesCount > 0) {
+      throw new AppError(409, "Matches have already been generated for this tournament.")
     }
 
     const organizer_id = tournamentRecord.organizer_id
@@ -63,6 +75,10 @@ Deno.serve(async (req) => {
     const rawMaxTeams = settings?.max_teams ?? settings?.stage_1?.max_teams
     const maxTeams = rawMaxTeams ? parseInt(String(rawMaxTeams), 10) : participants.length
     const limitedParticipants = participants.slice(0, maxTeams)
+
+    if (limitedParticipants.length > 64) {
+      throw new AppError(400, "Tournaments support a maximum of 64 teams.")
+    }
 
     const matchesToCreate: any[] = []
     const type = settings?.stage_1?.type || "bracket"

@@ -44,6 +44,16 @@ Deno.serve(async (req) => {
       return jsonError(403, "Forbidden: Only the tournament organizer can advance to knockout", corsHeaders)
     }
 
+    const { count: existingKnockoutCount } = await supabase
+      .from("matches")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", tournamentId)
+      .is("group_label", null)
+
+    if (existingKnockoutCount && existingKnockoutCount > 0) {
+      throw new AppError(409, "Knockout bracket has already been generated for this tournament.")
+    }
+
     // 1. Fetch the standings from the SQL View
     const { data: standings, error } = await supabase
       .from("group_standings")
@@ -67,6 +77,9 @@ Deno.serve(async (req) => {
     })
 
     // 3. THE "ODD NUMBER" STRATEGY (Wildcards to reach nearest power of 2)
+    if (qualifiedTeams.length > 64) {
+      throw new AppError(400, "Knockout brackets support a maximum of 64 teams.")
+    }
     let totalSlotsNeeded = 2
     while (totalSlotsNeeded < qualifiedTeams.length) totalSlotsNeeded *= 2
 

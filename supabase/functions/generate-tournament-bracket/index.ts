@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts"
 import { AppError, handleEdgeError, jsonError, jsonResponse } from "../_shared/errors.ts"
+import { buildAmericanoRounds, buildMexicanoRound } from "../_shared/americano.ts"
 
 Deno.serve(async (req) => {
   const preflight = handleCorsPreflight(req)
@@ -83,8 +84,46 @@ Deno.serve(async (req) => {
     const matchesToCreate: any[] = []
     const type = settings?.stage_1?.type || "bracket"
 
+    // --- STAGE 1: PADEL AMERICANO / MEXICANO ---
+    if (type === "americano" || type === "mexicano") {
+      if (limitedParticipants.length < 4) {
+        throw new AppError(400, "Americano / Mexicano tournaments require at least 4 players.")
+      }
+      if (limitedParticipants.length > 32) {
+        throw new AppError(400, "Americano / Mexicano tournaments support a maximum of 32 players.")
+      }
+
+      const rawPpm = Number(settings?.stage_1?.points_per_match ?? 24)
+      const pointsPerMatch = Number.isFinite(rawPpm)
+        ? Math.max(8, Math.min(64, Math.round(rawPpm)))
+        : 24
+
+      const drafts =
+        type === "americano"
+          ? buildAmericanoRounds(limitedParticipants)
+          : buildMexicanoRound(limitedParticipants, [], 1)
+
+      const groupLabel = type === "americano" ? "Americano" : "Mexicano"
+      for (const draft of drafts) {
+        matchesToCreate.push({
+          tournament_id,
+          organizer_id,
+          sport_type,
+          group_label: groupLabel,
+          round_number: draft.round_number,
+          match_order: draft.match_order,
+          participants: draft.participants,
+          status: "scheduled",
+          bracket_type: "main",
+          settings: {
+            scoring_mode: "americano",
+            points_per_match: pointsPerMatch,
+          },
+        })
+      }
+    }
     // --- STAGE 1: LEAGUE (FULL ROUND ROBIN WITH BERGER MATCHDAYS) ---
-    if (type === "league") {
+    else if (type === "league") {
       if (limitedParticipants.length > 32) {
         throw new AppError(400, "League tournaments support a maximum of 32 teams.")
       }

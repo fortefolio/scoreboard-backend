@@ -485,3 +485,15 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/report-content/deno.json"
 entrypoint = "./functions/report-content/index.ts"
+
+[functions.generate-mexicano-round]
+enabled = true
+verify_jwt = true
+import_map = "./functions/generate-mexicano-round/deno.json"
+entrypoint = "./functions/generate-mexicano-round/index.ts"
+
+[functions.revenuecat-webhook]
+enabled = true
+verify_jwt = false
+import_map = "./functions/revenuecat-webhook/deno.json"
+entrypoint = "./functions/revenuecat-webhook/index.ts"

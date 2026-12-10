@@ -35,7 +35,7 @@ function loadApnsConfig(): ApnsConfig | null {
   const keyId = Deno.env.get("APNS_KEY_ID")?.trim() ?? "";
   const teamId = Deno.env.get("APNS_TEAM_ID")?.trim() ?? "";
   const privateKeyPem = Deno.env.get("APNS_PRIVATE_KEY")?.trim() ?? "";
-  const bundleId = Deno.env.get("APNS_BUNDLE_ID")?.trim() || "dev.goncaloforte.scoreboard";
+  const bundleId = Deno.env.get("APNS_BUNDLE_ID")?.trim() || "com.skorbrd.scoreboard";
 
   if (!keyId || !teamId || !privateKeyPem) {
     return null;

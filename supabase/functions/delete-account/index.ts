@@ -15,7 +15,7 @@ async function revokeAppleTokensIfPresent(
   if (!hasAppleIdentity) return
 
   const appleClientId =
-    Deno.env.get("APPLE_CLIENT_ID") ?? Deno.env.get("APPLE_BUNDLE_ID") ?? "dev.goncaloforte.scoreboard"
+    Deno.env.get("APPLE_CLIENT_ID") ?? Deno.env.get("APPLE_BUNDLE_ID") ?? "com.skorbrd.scoreboard"
   const appleClientSecret =
     Deno.env.get("APPLE_CLIENT_SECRET") ?? Deno.env.get("SUPABASE_AUTH_EXTERNAL_APPLE_SECRET")
   if (!appleClientSecret) return

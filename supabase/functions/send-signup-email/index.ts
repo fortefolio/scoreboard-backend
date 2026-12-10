@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { timingSafeEqual } from "../_shared/auth.ts"
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 
@@ -17,8 +18,12 @@ serve(async (req) => {
   const expectedSecret = Deno.env.get('INTERNAL_WEBHOOK_SECRET')
   const expectedServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
-  const isServiceRole = Boolean(expectedServiceKey && authHeader === `Bearer ${expectedServiceKey}`)
-  const isValidSecret = Boolean(expectedSecret && webhookSecret === expectedSecret)
+  const isServiceRole = Boolean(
+    expectedServiceKey && timingSafeEqual(authHeader, `Bearer ${expectedServiceKey}`)
+  )
+  const isValidSecret = Boolean(
+    expectedSecret && timingSafeEqual(webhookSecret, expectedSecret)
+  )
 
   if (!isServiceRole && !isValidSecret) {
     return new Response(JSON.stringify({ error: 'Unauthorized: internal callers only' }), {

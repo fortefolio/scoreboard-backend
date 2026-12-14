@@ -39,7 +39,7 @@ Handles asynchronous payment lifecycle webhooks from Stripe:
 - **`invoice.payment_succeeded`** / **`invoice.payment_failed`**: Updates billing health and logs renewal confirmations.
 
 ### `create-checkout-session`
-- Receives: `{ priceId?: string, planType: 'monthly' | 'annual' }`.
+- Receives: `{ priceId?: string, planType: 'monthly' | 'annual', currency?: 'eur' | 'usd' }`.
 - Injects user ID into `client_reference_id` and metadata.
 - Returns: `{ url: string }` redirecting the client to Stripe Checkout.
 
@@ -63,6 +63,15 @@ Handles asynchronous payment lifecycle webhooks from Stripe:
 ### `tournament-signup` & `send-signup-email`
 - `tournament-signup` (`verify_jwt = false`): Public endpoint with Cloudflare Turnstile verification, IP/email rate limiting, and double-opt-in confirmation emails via Resend.
 - `send-signup-email`: Internal `pg_net` webhook triggered once a participant's `confirmation_status` is `confirmed`.
+
+### `revenuecat-webhook`
+- Validates `REVENUECAT_WEBHOOK_SECRET` and syncs Apple App Store / Google Play subscription lifecycle events (`INITIAL_PURCHASE`, `RENEWAL`, `CANCELLATION`, `EXPIRATION`, etc.) into `subscriptions` and `users.subscription_tier`.
+
+### `generate-mexicano-round`
+- Organizer-only endpoint that pairs Padel Mexicano players dynamically based on current individual standings after each completed round.
+
+### `report-content`
+- Authenticated user endpoint that records abuse/spam reports into `public.content_reports`.
 
 ---
 

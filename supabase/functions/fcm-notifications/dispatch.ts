@@ -18,6 +18,10 @@ export interface DispatchDependencies {
   getFcmAccessToken?: () => Promise<string>;
   fcmProjectId?: string;
   apnsConfig?: ApnsConfig | null;
+  sendWebPush?: (
+    subscriptionJson: string,
+    payload: string
+  ) => Promise<{ ok: boolean; invalidToken?: boolean; error?: string }>;
   badgeCount?: number;
   nowSeconds?: () => number;
 }
@@ -25,12 +29,14 @@ export interface DispatchDependencies {
 export interface DispatchSummary {
   fcmSent: number;
   apnsSent: number;
+  webPushSent: number;
   apnsSandboxFallback: number;
   invalidTokens: string[];
   errors: string[];
 }
 
 const APNS_TOKEN_RE = /^[0-9a-f]{64}$/i;
+const WEB_PUSH_PREFIX = "webpush:";
 const APNS_PROD_BASE = "https://api.push.apple.com/3/device";
 const APNS_SANDBOX_BASE = "https://api.sandbox.push.apple.com/3/device";
 
@@ -38,7 +44,12 @@ export function isApnsDeviceToken(token: string): boolean {
   return APNS_TOKEN_RE.test(token.trim());
 }
 
-export function classifyToken(token: string): "apns" | "fcm" {
+export function isWebPushToken(token: string): boolean {
+  return token.trim().startsWith(WEB_PUSH_PREFIX);
+}
+
+export function classifyToken(token: string): "apns" | "fcm" | "webpush" {
+  if (isWebPushToken(token)) return "webpush";
   return isApnsDeviceToken(token) ? "apns" : "fcm";
 }
 
@@ -239,10 +250,12 @@ export async function dispatchPushNotifications(
   const uniqueTokens = [...new Set(tokens.map((t) => t.trim()).filter(Boolean))];
   const fcmTokens = uniqueTokens.filter((t) => classifyToken(t) === "fcm");
   const apnsTokens = uniqueTokens.filter((t) => classifyToken(t) === "apns");
+  const webPushTokens = uniqueTokens.filter((t) => classifyToken(t) === "webpush");
 
   const summary: DispatchSummary = {
     fcmSent: 0,
     apnsSent: 0,
+    webPushSent: 0,
     apnsSandboxFallback: 0,
     invalidTokens: [],
     errors: [],
@@ -334,6 +347,36 @@ export async function dispatchPushNotifications(
           }
           if (result.ok) {
             summary.apnsSent += 1;
+          } else {
+            if (result.invalidToken) {
+              summary.invalidTokens.push(token);
+            }
+            if (result.error) {
+              summary.errors.push(result.error);
+            }
+          }
+        })
+      );
+    }
+  }
+
+  if (webPushTokens.length > 0) {
+    if (!deps.sendWebPush) {
+      summary.errors.push("Web Push VAPID configuration missing");
+    } else {
+      const payload = JSON.stringify({
+        title: notification.title ?? "ScoreBoard",
+        body: notification.body ?? "",
+        url: notification.data?.url ?? "/",
+        data: notification.data ?? {},
+      });
+
+      await Promise.all(
+        webPushTokens.map(async (token) => {
+          const subscriptionJson = token.slice(WEB_PUSH_PREFIX.length);
+          const result = await deps.sendWebPush!(subscriptionJson, payload);
+          if (result.ok) {
+            summary.webPushSent += 1;
           } else {
             if (result.invalidToken) {
               summary.invalidTokens.push(token);

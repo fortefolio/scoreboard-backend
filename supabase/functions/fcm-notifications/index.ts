@@ -107,11 +107,38 @@ serve(async (req) => {
 
   const serviceAccount = loadFcmServiceAccount();
   const apnsConfig = loadApnsConfig();
+  const vapidPublicKey = Deno.env.get("VAPID_PUBLIC_KEY")?.trim() ?? "";
+  const vapidPrivateKey = Deno.env.get("VAPID_PRIVATE_KEY")?.trim() ?? "";
+  const vapidSubject = Deno.env.get("VAPID_SUBJECT")?.trim() || "mailto:support@skorbrd.com";
+
+  let sendWebPush:
+    | ((subscriptionJson: string, payload: string) => Promise<{ ok: boolean; invalidToken?: boolean; error?: string }>)
+    | undefined;
+
+  if (vapidPublicKey && vapidPrivateKey) {
+    const webpush = (await import("https://esm.sh/web-push@3.6.7?target=deno")).default;
+    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+    sendWebPush = async (subscriptionJson, payload) => {
+      try {
+        const sub = JSON.parse(subscriptionJson);
+        await webpush.sendNotification(sub, payload);
+        return { ok: true };
+      } catch (err: any) {
+        const statusCode = err?.statusCode ?? err?.status;
+        return {
+          ok: false,
+          invalidToken: statusCode === 404 || statusCode === 410,
+          error: `WebPush error (${statusCode ?? "unknown"}): ${err?.message ?? String(err)}`,
+        };
+      }
+    };
+  }
 
   const summary = await dispatchPushNotifications(tokens, notification, {
     fcmProjectId: serviceAccount?.project_id,
     getFcmAccessToken: serviceAccount ? () => getAccessToken(serviceAccount) : undefined,
     apnsConfig,
+    sendWebPush,
     badgeCount: unreadCount ?? 1,
   });
 

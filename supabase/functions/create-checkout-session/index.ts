@@ -39,8 +39,9 @@ serve(async (req) => {
       return jsonError(401, "Invalid or expired auth token", corsHeaders)
     }
 
-    const { plan = "monthly", returnUrl } = await req.json().catch(() => ({}))
+    const { plan = "monthly", returnUrl, currency = "eur" } = await req.json().catch(() => ({}))
     const isAnnual = plan === "annual"
+    const safeCurrency = currency === "usd" ? "usd" : "eur"
 
     let targetOrigin: string
     if (returnUrl !== undefined && returnUrl !== null && returnUrl !== "") {
@@ -87,16 +88,20 @@ serve(async (req) => {
       }
     }
 
-    const priceId = isAnnual
-      ? Deno.env.get("STRIPE_PRICE_ANNUAL_ID")
-      : Deno.env.get("STRIPE_PRICE_MONTHLY_ID")
+    const priceId = safeCurrency === "usd"
+      ? (isAnnual
+          ? Deno.env.get("STRIPE_PRICE_ANNUAL_USD_ID")
+          : Deno.env.get("STRIPE_PRICE_MONTHLY_USD_ID"))
+      : (isAnnual
+          ? Deno.env.get("STRIPE_PRICE_ANNUAL_ID")
+          : Deno.env.get("STRIPE_PRICE_MONTHLY_ID"))
 
     const lineItems = priceId
       ? [{ price: priceId, quantity: 1 }]
       : [
           {
             price_data: {
-              currency: "eur",
+              currency: safeCurrency,
               unit_amount: isAnnual ? 3499 : 399,
               recurring: {
                 interval: isAnnual ? "year" : "month",

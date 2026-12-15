@@ -67,8 +67,15 @@ Deno.serve(async (req) => {
     const organizer_id = tournamentRecord.organizer_id
     const settings = manualSettings || tournamentRecord.settings || {}
 
-    // 1. Transform teams into Participant Objects
-    const participants = teams.map((team: any) => {
+    // 1. Transform teams into Participant Objects, honoring explicit seed ordering when present
+    const indexedTeams = teams.map((team: any, idx: number) => ({ team, idx }))
+    indexedTeams.sort((a: any, b: any) => {
+      const seedA = typeof a.team === "object" && a.team?.seed != null ? Number(a.team.seed) : Number.MAX_SAFE_INTEGER
+      const seedB = typeof b.team === "object" && b.team?.seed != null ? Number(b.team.seed) : Number.MAX_SAFE_INTEGER
+      if (seedA !== seedB) return seedA - seedB
+      return a.idx - b.idx
+    })
+    const participants = indexedTeams.map(({ team }: any) => {
       if (typeof team === "string") return { name: team }
       return { id: team.id, name: team.name }
     })

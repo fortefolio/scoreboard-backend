@@ -63,75 +63,88 @@ Deno.serve(async (req) => {
       : null;
   const nowIso = new Date().toISOString();
 
-  switch (event.type) {
-    case "INITIAL_PURCHASE":
-    case "RENEWAL":
-    case "PRODUCT_CHANGE":
-    case "UNCANCELLATION":
-    case "NON_RENEWING_PURCHASE": {
-      await supabase.from("subscriptions").upsert(
-        {
-          user_id: userId,
-          provider,
-          status: "active",
-          plan_type: planType,
-          current_period_end: periodEndIso,
-          cancel_at_period_end: false,
-          updated_at: nowIso,
-        },
-        { onConflict: "user_id,provider" }
-      );
-      break;
+  try {
+    switch (event.type) {
+      case "INITIAL_PURCHASE":
+      case "RENEWAL":
+      case "PRODUCT_CHANGE":
+      case "UNCANCELLATION":
+      case "NON_RENEWING_PURCHASE": {
+        const { error: upsertErr } = await supabase.from("subscriptions").upsert(
+          {
+            user_id: userId,
+            provider,
+            status: "active",
+            plan_type: planType,
+            current_period_end: periodEndIso,
+            cancel_at_period_end: false,
+            updated_at: nowIso,
+          },
+          { onConflict: "user_id,provider" }
+        );
+        if (upsertErr) throw upsertErr;
+        break;
+      }
+      case "CANCELLATION": {
+        const { error: cancelErr } = await supabase
+          .from("subscriptions")
+          .update({
+            cancel_at_period_end: true,
+            ...(periodEndIso ? { current_period_end: periodEndIso } : {}),
+            updated_at: nowIso,
+          })
+          .eq("user_id", userId)
+          .eq("provider", provider);
+        if (cancelErr) throw cancelErr;
+        break;
+      }
+      case "BILLING_ISSUE": {
+        const { error: billingErr } = await supabase
+          .from("subscriptions")
+          .update({ status: "past_due", updated_at: nowIso })
+          .eq("user_id", userId)
+          .eq("provider", provider);
+        if (billingErr) throw billingErr;
+        break;
+      }
+      case "EXPIRATION":
+      case "SUBSCRIPTION_PAUSED": {
+        const { error: expireErr } = await supabase
+          .from("subscriptions")
+          .update({ status: "expired", updated_at: nowIso })
+          .eq("user_id", userId)
+          .eq("provider", provider);
+        if (expireErr) throw expireErr;
+        break;
+      }
+      default:
+        break;
     }
-    case "CANCELLATION": {
-      await supabase
-        .from("subscriptions")
-        .update({
-          cancel_at_period_end: true,
-          ...(periodEndIso ? { current_period_end: periodEndIso } : {}),
-          updated_at: nowIso,
-        })
-        .eq("user_id", userId)
-        .eq("provider", provider);
-      break;
-    }
-    case "BILLING_ISSUE": {
-      await supabase
-        .from("subscriptions")
-        .update({ status: "past_due", updated_at: nowIso })
-        .eq("user_id", userId)
-        .eq("provider", provider);
-      break;
-    }
-    case "EXPIRATION":
-    case "SUBSCRIPTION_PAUSED": {
-      await supabase
-        .from("subscriptions")
-        .update({ status: "expired", updated_at: nowIso })
-        .eq("user_id", userId)
-        .eq("provider", provider);
-      break;
-    }
-    default:
-      break;
+
+    // Recompute user's subscription_tier from all active or trialing subscriptions
+    const { data: subs, error: subsErr } = await supabase
+      .from("subscriptions")
+      .select("id, status, current_period_end")
+      .eq("user_id", userId)
+      .in("status", ["active", "trialing"]);
+
+    if (subsErr) throw subsErr;
+
+    const now = new Date();
+    const hasActiveSub = (subs ?? []).some(
+      (s: any) => !s.current_period_end || new Date(s.current_period_end) > now
+    );
+
+    const { error: userErr } = await supabase
+      .from("users")
+      .update({ subscription_tier: hasActiveSub ? "pro" : "free", updated_at: nowIso })
+      .eq("id", userId);
+
+    if (userErr) throw userErr;
+  } catch (err) {
+    console.error(`Error processing RevenueCat event ${event.type}:`, err);
+    return new Response("Internal webhook processing error.", { status: 500 });
   }
-
-  // Recompute user's subscription_tier from all active subscriptions
-  const { data: subs } = await supabase
-    .from("subscriptions")
-    .select("id, status, current_period_end")
-    .eq("user_id", userId)
-    .eq("status", "active");
-
-  const now = new Date();
-  const hasActiveSub = (subs ?? []).some(
-    (s: any) => !s.current_period_end || new Date(s.current_period_end) > now
-  );
-
-  await supabase
-    .from("users")
-    .update({ subscription_tier: hasActiveSub ? "pro" : "free", updated_at: nowIso })
-    .eq("id", userId);
 
   return new Response(JSON.stringify({ received: true }), {
     status: 200,

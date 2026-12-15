@@ -53,6 +53,7 @@ Deno.serve(async (req) => {
           .from("tournament_participants")
           .select("id, name")
           .eq("tournament_id", tournament_id)
+          .eq("confirmation_status", "confirmed")
           .order("created_at", { ascending: true }),
         supabase
           .from("matches")
@@ -123,6 +124,6 @@ Deno.serve(async (req) => {
       corsHeaders
     )
   } catch (error) {
-    return handleEdgeError(error, corsHeaders)
+    return handleEdgeError(error, "generate-mexicano-round", corsHeaders)
   }
 })

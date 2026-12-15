@@ -96,6 +96,10 @@ serve(async (req) => {
           ? Deno.env.get("STRIPE_PRICE_ANNUAL_ID")
           : Deno.env.get("STRIPE_PRICE_MONTHLY_ID"))
 
+    if (!priceId && (Deno.env.get("ENVIRONMENT") ?? "production") === "production") {
+      throw new AppError(500, "Stripe price ID is not configured for this plan and currency.")
+    }
+
     const lineItems = priceId
       ? [{ price: priceId, quantity: 1 }]
       : [

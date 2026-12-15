@@ -62,7 +62,7 @@ serve(async (req) => {
       'Authorization': `Bearer ${RESEND_API_KEY}`,
     },
     body: JSON.stringify({
-      from: 'ScoreBoard <onboarding@resend.dev>',
+      from: Deno.env.get('RESEND_FROM_EMAIL') ?? 'ScoreBoard <noreply@skorbrd.com>',
       to: [record.contact_email],
       subject: `Registration Confirmed: ${tournament.name}`,
       html: `

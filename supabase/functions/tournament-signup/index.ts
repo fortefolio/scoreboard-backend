@@ -203,7 +203,7 @@ serve(async (req) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: Deno.env.get("RESEND_FROM_EMAIL") ?? "ScoreBoard <noreply@score-board.net>",
+          from: Deno.env.get("RESEND_FROM_EMAIL") ?? "ScoreBoard <noreply@skorbrd.com>",
           to: [normalizedEmail],
           subject: `Confirm your registration for ${tournament.name}`,
           text: `You registered "${trimmedName}" for ${tournament.name}.\n\nConfirm your spot here:\n${confirmUrl}\n`,

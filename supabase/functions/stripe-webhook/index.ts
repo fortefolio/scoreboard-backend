@@ -38,12 +38,14 @@ serve(async (req) => {
   )
 
   const syncUserTier = async (userId: string) => {
-    // Check if user has any active subscriptions or non-expired vouchers
-    const { data: subs } = await supabaseClient
+    // Check if user has any active or trialing subscriptions
+    const { data: subs, error: subsErr } = await supabaseClient
       .from("subscriptions")
       .select("id, status, current_period_end")
       .eq("user_id", userId)
-      .eq("status", "active")
+      .in("status", ["active", "trialing"])
+
+    if (subsErr) throw subsErr
 
     const now = new Date()
     const hasActiveSub = (subs ?? []).some(
@@ -51,12 +53,39 @@ serve(async (req) => {
     )
 
     const newTier = hasActiveSub ? "pro" : "free"
-    await supabaseClient
+    const { error: userErr } = await supabaseClient
       .from("users")
       .update({ subscription_tier: newTier, updated_at: now.toISOString() })
       .eq("id", userId)
 
+    if (userErr) throw userErr
+
     console.log(`Synced user ${userId} tier to: ${newTier}`)
+  }
+
+  const findSubscriptionRecord = async (subscriptionId: string, customerId?: string | null) => {
+    const { data: bySub, error: bySubErr } = await supabaseClient
+      .from("subscriptions")
+      .select("id, user_id")
+      .eq("stripe_subscription_id", subscriptionId)
+      .maybeSingle()
+
+    if (bySubErr) throw bySubErr
+    if (bySub) return bySub
+
+    if (customerId) {
+      const { data: byCust, error: byCustErr } = await supabaseClient
+        .from("subscriptions")
+        .select("id, user_id")
+        .eq("stripe_customer_id", customerId)
+        .eq("provider", "stripe")
+        .maybeSingle()
+
+      if (byCustErr) throw byCustErr
+      if (byCust) return byCust
+    }
+
+    return null
   }
 
   try {
@@ -111,6 +140,7 @@ serve(async (req) => {
 
           if (subErr) {
             console.error("Error upserting subscription record:", subErr)
+            throw subErr
           }
 
           await syncUserTier(userId)
@@ -123,30 +153,36 @@ serve(async (req) => {
 
       case "customer.subscription.updated": {
         const subscription = event.data.object as any
-        const customerId = subscription.customer as string
-        const status = subscription.status === "active" ? "active" : subscription.status === "past_due" ? "past_due" : "canceled"
+        const customerId = subscription.customer as string | undefined
+        const status =
+          subscription.status === "active"
+            ? "active"
+            : subscription.status === "trialing"
+              ? "trialing"
+              : subscription.status === "past_due"
+                ? "past_due"
+                : "canceled"
         const currentPeriodEnd = subscription.current_period_end
           ? new Date(subscription.current_period_end * 1000).toISOString()
           : null
         const cancelAtPeriodEnd = subscription.cancel_at_period_end ?? false
 
-        // Locate corresponding user by stripe_customer_id or stripe_subscription_id
-        const { data: subRecord } = await supabaseClient
-          .from("subscriptions")
-          .select("user_id")
-          .eq("stripe_subscription_id", subscription.id)
-          .maybeSingle()
+        const subRecord = await findSubscriptionRecord(subscription.id, customerId)
 
         if (subRecord?.user_id) {
-          await supabaseClient
+          const { error: updateErr } = await supabaseClient
             .from("subscriptions")
             .update({
               status,
+              stripe_subscription_id: subscription.id,
+              ...(customerId ? { stripe_customer_id: customerId } : {}),
               current_period_end: currentPeriodEnd,
               cancel_at_period_end: cancelAtPeriodEnd,
               updated_at: new Date().toISOString(),
             })
-            .eq("stripe_subscription_id", subscription.id)
+            .eq("id", subRecord.id)
+
+          if (updateErr) throw updateErr
 
           await syncUserTier(subRecord.user_id)
         }
@@ -155,21 +191,20 @@ serve(async (req) => {
 
       case "customer.subscription.deleted": {
         const subscription = event.data.object as any
-        const { data: subRecord } = await supabaseClient
-          .from("subscriptions")
-          .select("user_id")
-          .eq("stripe_subscription_id", subscription.id)
-          .maybeSingle()
+        const customerId = subscription.customer as string | undefined
+        const subRecord = await findSubscriptionRecord(subscription.id, customerId)
 
         if (subRecord?.user_id) {
-          await supabaseClient
+          const { error: deleteErr } = await supabaseClient
             .from("subscriptions")
             .update({
               status: "canceled",
               cancel_at_period_end: false,
               updated_at: new Date().toISOString(),
             })
-            .eq("stripe_subscription_id", subscription.id)
+            .eq("id", subRecord.id)
+
+          if (deleteErr) throw deleteErr
 
           await syncUserTier(subRecord.user_id)
           console.log(`Subscription ${subscription.id} deleted. Downgraded user ${subRecord.user_id}.`)
@@ -180,26 +215,25 @@ serve(async (req) => {
       case "invoice.payment_succeeded": {
         const invoice = event.data.object as any
         const subscriptionId = invoice.subscription as string | undefined
+        const customerId = invoice.customer as string | undefined
 
         if (subscriptionId) {
-          const { data: subRecord } = await supabaseClient
-            .from("subscriptions")
-            .select("user_id")
-            .eq("stripe_subscription_id", subscriptionId)
-            .maybeSingle()
+          const subRecord = await findSubscriptionRecord(subscriptionId, customerId)
 
           if (subRecord?.user_id) {
             const periodEnd = invoice.lines?.data?.[0]?.period?.end
             const currentPeriodEnd = periodEnd ? new Date(periodEnd * 1000).toISOString() : null
 
-            await supabaseClient
+            const { error: paidErr } = await supabaseClient
               .from("subscriptions")
               .update({
                 status: "active",
                 current_period_end: currentPeriodEnd,
                 updated_at: new Date().toISOString(),
               })
-              .eq("stripe_subscription_id", subscriptionId)
+              .eq("id", subRecord.id)
+
+            if (paidErr) throw paidErr
 
             await syncUserTier(subRecord.user_id)
           }
@@ -210,22 +244,21 @@ serve(async (req) => {
       case "invoice.payment_failed": {
         const invoice = event.data.object as any
         const subscriptionId = invoice.subscription as string | undefined
+        const customerId = invoice.customer as string | undefined
 
         if (subscriptionId) {
-          const { data: subRecord } = await supabaseClient
-            .from("subscriptions")
-            .select("user_id")
-            .eq("stripe_subscription_id", subscriptionId)
-            .maybeSingle()
+          const subRecord = await findSubscriptionRecord(subscriptionId, customerId)
 
           if (subRecord?.user_id) {
-            await supabaseClient
+            const { error: failedErr } = await supabaseClient
               .from("subscriptions")
               .update({
                 status: "past_due",
                 updated_at: new Date().toISOString(),
               })
-              .eq("stripe_subscription_id", subscriptionId)
+              .eq("id", subRecord.id)
+
+            if (failedErr) throw failedErr
           }
         }
         break

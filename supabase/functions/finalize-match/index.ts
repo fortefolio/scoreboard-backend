@@ -244,13 +244,29 @@ serve(async (req) => {
       return jsonError(409, "Conflict: Cannot finalize a cancelled match", corsHeaders)
     }
 
-    // Priority: Match settings > Tournament Round overrides > Tournament Default settings
+    // Priority: Match settings > Tournament Round overrides > Tournament Default settings > Sport defaults
+    const sportDefaults: Record<string, Record<string, unknown>> = {
+      Tennis: { max_sets: 3, points_per_set: 6 },
+      Padel: { max_sets: 3, points_per_set: 6, no_ad: true },
+      Volleyball: { max_sets: 5, points_per_set: 25, deciding_set_points: 15 },
+      "Beach Volleyball": { max_sets: 3, points_per_set: 21, deciding_set_points: 15 },
+      Pickleball: { max_sets: 3, points_per_set: 11, deciding_set_points: 11 },
+      Badminton: { max_sets: 3, points_per_set: 21, deciding_set_points: 21, point_cap: 30 },
+      "Table Tennis": { max_sets: 5, points_per_set: 11, deciding_set_points: 11 },
+      Football: { period_duration: 45, half_minutes: 45 },
+      Futsal: { period_duration: 20, half_minutes: 20 },
+      Basketball: { period_duration: 10 },
+    }
+    const baseDefaults = sportDefaults[match.sport_type] || { max_sets: 3, points_per_set: 25 }
     const tournamentSettings = match.tournaments?.settings || {}
     const rules =
       match.settings && Object.keys(match.settings).length > 0
-        ? match.settings
-        : tournamentSettings.overrides?.[match.round_number] ||
-          tournamentSettings.default || { max_sets: 3, points_per_set: 25 }
+        ? { ...baseDefaults, ...match.settings }
+        : {
+            ...baseDefaults,
+            ...(tournamentSettings.default || {}),
+            ...(tournamentSettings.overrides?.[match.round_number] || {}),
+          }
 
     let t1Sets = 0
     let t2Sets = 0

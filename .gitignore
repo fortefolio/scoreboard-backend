@@ -8,6 +8,7 @@
 supabase/.temp/
 supabase/.storage/
 supabase/logs/
+supabase/snippets/
 
 # Deno
 deno.lock

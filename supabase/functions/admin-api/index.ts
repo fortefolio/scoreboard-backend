@@ -45,13 +45,21 @@ function createRestClient(supabaseUrl: string, serviceRoleKey: string) {
   ): Promise<T> {
     const res = await fetch(`${supabaseUrl}${path}`, {
       ...init,
+      signal: AbortSignal.timeout(5000),
       headers: {
         ...baseHeaders,
         ...(init.headers || {}),
       },
     })
     const text = await res.text()
-    const parsed = text ? JSON.parse(text) : null
+    let parsed: any = null
+    if (text) {
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        parsed = null
+      }
+    }
     if (!res.ok) {
       const msg = parsed?.message || parsed?.msg || parsed?.error || `HTTP ${res.status}`
       throw new AppError(res.status >= 500 ? 502 : res.status, msg)
@@ -149,15 +157,23 @@ Deno.serve(async (req) => {
       }
 
       case "reports": {
-        const statusFilter = typeof body?.status === "string" ? body.status.trim() : "open"
+        const rawStatus = typeof body?.status === "string" ? body.status.trim() : "open"
+        const allowedStatuses = new Set(["open", "reviewed", "dismissed", "all"])
+        const statusFilter = allowedStatuses.has(rawStatus) ? rawStatus : "open"
         const statusParam = statusFilter !== "all" ? `&status=eq.${encodeURIComponent(statusFilter)}` : ""
         const reports = await db.get<any[]>(
           `content_reports?select=id,reporter_id,entity_type,entity_id,reason,details,status,reviewed_by,reviewed_at,resolution_note,created_at${statusParam}&order=created_at.desc&limit=50`
         )
 
-        const userIds = (reports ?? []).filter((r) => r.entity_type === "user").map((r) => r.entity_id)
-        const matchIds = (reports ?? []).filter((r) => r.entity_type === "match").map((r) => r.entity_id)
-        const tourneyIds = (reports ?? []).filter((r) => r.entity_type === "tournament").map((r) => r.entity_id)
+        const userIds = Array.from(
+          new Set((reports ?? []).filter((r) => r.entity_type === "user" && UUID_RE.test(r.entity_id)).map((r) => r.entity_id))
+        )
+        const matchIds = Array.from(
+          new Set((reports ?? []).filter((r) => r.entity_type === "match" && UUID_RE.test(r.entity_id)).map((r) => r.entity_id))
+        )
+        const tourneyIds = Array.from(
+          new Set((reports ?? []).filter((r) => r.entity_type === "tournament" && UUID_RE.test(r.entity_id)).map((r) => r.entity_id))
+        )
 
         const [usersData, matchesData, tourneysData] = await Promise.all([
           userIds.length
@@ -193,10 +209,17 @@ Deno.serve(async (req) => {
       }
 
       case "search": {
-        const q = typeof body?.query === "string" ? body.query.trim().slice(0, 100) : ""
+        const rawQ = typeof body?.query === "string" ? body.query.trim().slice(0, 100) : ""
+        const isUuidQuery = UUID_RE.test(rawQ)
+        const q = isUuidQuery ? rawQ : rawQ.replace(/[,().]/g, " ").trim()
         const targetType = typeof body?.targetType === "string" ? body.targetType.trim() : "all"
-        const escaped = encodeURIComponent(`%${q.replace(/[%_]/g, "\\$&")}%`)
         const results: Record<string, any[]> = { users: [], matches: [], tournaments: [] }
+
+        if (q.length === 1 && !isUuidQuery) {
+          return jsonResponse({ results }, 200, corsHeaders)
+        }
+
+        const escaped = encodeURIComponent(`%${q.replace(/[%_]/g, "\\$&")}%`)
 
         const tasks: Promise<void>[] = []
         if (targetType === "all" || targetType === "user") {

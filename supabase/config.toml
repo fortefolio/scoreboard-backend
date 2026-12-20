@@ -480,6 +480,12 @@ verify_jwt = true
 import_map = "./functions/create-portal-session/deno.json"
 entrypoint = "./functions/create-portal-session/index.ts"
 
+[functions.admin-api]
+enabled = true
+verify_jwt = false
+import_map = "./functions/admin-api/deno.json"
+entrypoint = "./functions/admin-api/index.ts"
+
 [functions.report-content]
 enabled = true
 verify_jwt = true

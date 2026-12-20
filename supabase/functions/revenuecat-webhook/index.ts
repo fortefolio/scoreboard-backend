@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { timingSafeEqual } from "../_shared/auth.ts";
+import { logWebhookEvent, trackDailyUsage } from "../_shared/telemetry.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -143,8 +144,25 @@ Deno.serve(async (req) => {
     if (userErr) throw userErr;
   } catch (err) {
     console.error(`Error processing RevenueCat event ${event.type}:`, err);
+    await logWebhookEvent(supabase, {
+      provider: "revenuecat",
+      eventId: event.id ?? null,
+      eventType: event.type ?? "unknown",
+      status: "failed",
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
     return new Response("Internal webhook processing error.", { status: 500 });
   }
+
+  await Promise.all([
+    trackDailyUsage(supabase, "revenuecat_webhooks"),
+    logWebhookEvent(supabase, {
+      provider: "revenuecat",
+      eventId: event.id ?? null,
+      eventType: event.type ?? "unknown",
+      status: "processed",
+    }),
+  ]);
 
   return new Response(JSON.stringify({ received: true }), {
     status: 200,

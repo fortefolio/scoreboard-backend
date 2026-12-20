@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import { timingSafeEqual } from "../_shared/auth.ts"
+import { logOpsError, trackDailyUsage } from "../_shared/telemetry.ts"
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 
@@ -78,6 +79,15 @@ serve(async (req) => {
   })
 
   const data = await res.json()
+
+  if (res.ok) {
+    await trackDailyUsage(supabase, 'resend_emails')
+  } else {
+    await logOpsError(supabase, 'send-signup-email', `Resend returned ${res.status}`, {
+      tournamentId: record.tournament_id,
+      response: data,
+    })
+  }
 
   return new Response(JSON.stringify(data), {
     headers: { 'Content-Type': 'application/json' },

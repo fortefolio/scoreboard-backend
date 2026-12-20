@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import Stripe from "https://esm.sh/stripe@11.1.0?target=deno"
+import { logWebhookEvent, trackDailyUsage } from "../_shared/telemetry.ts"
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
   apiVersion: "2022-11-15",
@@ -269,8 +270,25 @@ serve(async (req) => {
     }
   } catch (err) {
     console.error(`Error processing webhook event ${event.type}:`, err)
+    await logWebhookEvent(supabase, {
+      provider: "stripe",
+      eventId: event.id,
+      eventType: event.type,
+      status: "failed",
+      errorMessage: err instanceof Error ? err.message : String(err),
+    })
     return new Response("Internal webhook processing error.", { status: 500 })
   }
+
+  await Promise.all([
+    trackDailyUsage(supabase, "stripe_webhooks"),
+    logWebhookEvent(supabase, {
+      provider: "stripe",
+      eventId: event.id,
+      eventType: event.type,
+      status: "processed",
+    }),
+  ])
 
   return new Response(JSON.stringify({ received: true }), {
     headers: { "Content-Type": "application/json" },

@@ -215,7 +215,7 @@ Deno.serve(async (req) => {
         const targetType = typeof body?.targetType === "string" ? body.targetType.trim() : "all"
         const results: Record<string, any[]> = { users: [], matches: [], tournaments: [] }
 
-        if (q.length === 1 && !isUuidQuery) {
+        if (q.length < 2 && !isUuidQuery) {
           return jsonResponse({ results }, 200, corsHeaders)
         }
 

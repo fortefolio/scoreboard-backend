@@ -95,6 +95,14 @@ serve(async (req) => {
     const resendKey = Deno.env.get("RESEND_API_KEY")
     const adminEmail = Deno.env.get("ADMIN_ALERT_EMAIL")
     if (resendKey && adminEmail) {
+      const entityPath =
+        entityType === "match"
+          ? "match"
+          : entityType === "tournament"
+          ? "tournament"
+          : "user"
+      const targetUrl = `https://skorbrd.com/${entityPath}/${entityId}`
+
       await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -107,6 +115,7 @@ serve(async (req) => {
           subject: `[ScoreBoard Report] ${entityType} (${reason})`,
           text: [
             `Entity: ${entityType} (${entityId})`,
+            `Link: ${targetUrl}`,
             `Reason: ${reason}`,
             `Reporter: ${user.id}`,
             details ? `Details: ${details}` : null,

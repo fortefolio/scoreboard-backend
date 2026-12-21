@@ -1,6 +1,13 @@
 name: SQL Trigger & Migration CI
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'supabase/migrations/**'
+      - 'tests/sql/**'
+      - '.github/workflows/ci.yml'
   pull_request:
     branches:
       - main
@@ -44,3 +51,4 @@ jobs:
             psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$f" >/dev/null
           done
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/sql/01_verify_triggers.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/sql/02_verify_rls_grants.sql

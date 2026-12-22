@@ -156,6 +156,23 @@ function stringifyDataMap(data: Record<string, any> | null | undefined, notifica
   return out;
 }
 
+function getNotificationMeta(notification: Record<string, any>): {
+  collapseKey: string | null;
+  categoryId: string | null;
+} {
+  const collapseKey =
+    typeof notification.data?.collapse_key === "string" &&
+    notification.data.collapse_key.trim().length > 0
+      ? notification.data.collapse_key.trim()
+      : null;
+  const categoryId =
+    typeof notification.data?.click_action_category === "string" &&
+    notification.data.click_action_category.trim().length > 0
+      ? notification.data.click_action_category.trim()
+      : null;
+  return { collapseKey, categoryId };
+}
+
 async function sendApnsSingle(
   token: string,
   notification: Record<string, any>,
@@ -164,12 +181,15 @@ async function sendApnsSingle(
   fetchFn: typeof fetch,
   badgeCount?: number
 ): Promise<{ ok: boolean; sandboxFallback: boolean; invalidToken?: boolean; error?: string }> {
+  const { collapseKey, categoryId } = getNotificationMeta(notification);
   const aps: Record<string, any> = {
     alert: {
       title: notification.title ?? "",
       body: notification.body ?? "",
     },
     sound: "default",
+    ...(categoryId ? { category: categoryId } : {}),
+    ...(collapseKey ? { "thread-id": collapseKey } : {}),
   };
   if (typeof badgeCount === "number" && Number.isFinite(badgeCount)) {
     aps.badge = Math.max(0, Math.floor(badgeCount));
@@ -181,12 +201,13 @@ async function sendApnsSingle(
     notification_id: notification.id,
   });
 
-  const headers = {
+  const headers: Record<string, string> = {
     authorization: `bearer ${apnsJwt}`,
     "apns-topic": bundleId,
     "apns-push-type": "alert",
     "apns-priority": "10",
     "content-type": "application/json",
+    ...(collapseKey ? { "apns-collapse-id": collapseKey } : {}),
   };
 
   const prodRes = await fetchFn(`${APNS_PROD_BASE}/${token}`, {
@@ -267,11 +288,10 @@ export async function dispatchPushNotifications(
     } else {
       const accessToken = await deps.getFcmAccessToken();
       const stringData = stringifyDataMap(notification.data, notification.id);
-      const collapseKey =
-        typeof notification.data?.collapse_key === "string" &&
-        notification.data.collapse_key.trim().length > 0
-          ? notification.data.collapse_key.trim()
-          : null;
+      const { collapseKey, categoryId } = getNotificationMeta(notification);
+      if (categoryId) {
+        stringData.categoryId = categoryId;
+      }
 
       await Promise.all(
         fcmTokens.map(async (token) => {
@@ -290,9 +310,16 @@ export async function dispatchPushNotifications(
                 tag: collapseKey,
               },
             };
+          }
+
+          if (collapseKey || categoryId) {
             messagePayload.apns = {
-              headers: {
-                "apns-collapse-id": collapseKey,
+              ...(collapseKey ? { headers: { "apns-collapse-id": collapseKey } } : {}),
+              payload: {
+                aps: {
+                  ...(categoryId ? { category: categoryId } : {}),
+                  ...(collapseKey ? { "thread-id": collapseKey } : {}),
+                },
               },
             };
           }

@@ -391,9 +391,16 @@ export async function dispatchPushNotifications(
     if (!deps.sendWebPush) {
       summary.errors.push("Web Push VAPID configuration missing");
     } else {
+      const history = Array.isArray(notification.data?.history)
+        ? notification.data.history
+        : [];
+      const latestLine =
+        typeof history[0] === "string" && history[0].trim().length > 0
+          ? history[0].trim()
+          : String(notification.body ?? "").split("\n")[0] ?? "";
       const payload = JSON.stringify({
         title: notification.title ?? "ScoreBoard",
-        body: notification.body ?? "",
+        body: latestLine,
         url: notification.data?.url ?? "/",
         data: notification.data ?? {},
       });

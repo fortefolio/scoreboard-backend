@@ -8,6 +8,7 @@ import {
   type WebhookPayload,
 } from "./dispatch.ts";
 import { timingSafeEqual } from "../_shared/auth.ts";
+import { sendWebPushNotification } from "./webpush.ts";
 
 const getAccessToken = async (serviceAccount: any) => {
   const jwtClient = new JWT(
@@ -116,22 +117,13 @@ serve(async (req) => {
     | undefined;
 
   if (vapidPublicKey && vapidPrivateKey) {
-    const webpush = (await import("https://esm.sh/web-push@3.6.7?target=deno")).default;
-    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-    sendWebPush = async (subscriptionJson, payload) => {
-      try {
-        const sub = JSON.parse(subscriptionJson);
-        await webpush.sendNotification(sub, payload);
-        return { ok: true };
-      } catch (err: any) {
-        const statusCode = err?.statusCode ?? err?.status;
-        return {
-          ok: false,
-          invalidToken: statusCode === 404 || statusCode === 410,
-          error: `WebPush error (${statusCode ?? "unknown"}): ${err?.message ?? String(err)}`,
-        };
-      }
+    const vapid = {
+      publicKey: vapidPublicKey,
+      privateKey: vapidPrivateKey,
+      subject: vapidSubject,
     };
+    sendWebPush = (subscriptionJson, payload) =>
+      sendWebPushNotification(subscriptionJson, payload, vapid);
   }
 
   const summary = await dispatchPushNotifications(tokens, notification, {

@@ -92,7 +92,71 @@ function createRestClient(supabaseUrl: string, serviceRoleKey: string) {
         method: "PUT",
         body: JSON.stringify({ ban_duration: banDuration }),
       }),
+    listAuthUsers: (page = 1, perPage = 200) =>
+      request<{ users?: Array<{ id: string; email?: string }> }>(
+        `/auth/v1/admin/users?page=${page}&per_page=${perPage}`,
+        { method: "GET" }
+      ),
+    getAuthUser: (userId: string) =>
+      request<{ id: string; email?: string }>(
+        `/auth/v1/admin/users/${encodeURIComponent(userId)}`,
+        { method: "GET" }
+      ),
   }
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function buildSubscriptionSeries(subs: any[], baseDays: string[]) {
+  const newCounts = new Map<string, number>()
+  const cancelCounts = new Map<string, number>()
+
+  for (const s of subs) {
+    const createdDay = typeof s.created_at === "string" ? s.created_at.slice(0, 10) : ""
+    if (createdDay) {
+      newCounts.set(createdDay, (newCounts.get(createdDay) ?? 0) + 1)
+    }
+    const isCanceled = s.status === "canceled" || s.status === "expired" || s.cancel_at_period_end === true
+    if (isCanceled) {
+      const cancelDay = typeof s.updated_at === "string" ? s.updated_at.slice(0, 10) : ""
+      if (cancelDay) {
+        cancelCounts.set(cancelDay, (cancelCounts.get(cancelDay) ?? 0) + 1)
+      }
+    }
+  }
+
+  return baseDays.map((day) => ({
+    day,
+    new_subscriptions: newCounts.get(day) ?? 0,
+    cancellations: cancelCounts.get(day) ?? 0,
+  }))
+}
+
+async function fetchAuthEmailMap(
+  db: ReturnType<typeof createRestClient>,
+  userIds: string[]
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>()
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => UUID_RE.test(id))))
+  if (uniqueIds.length === 0) return map
+
+  const res = await db.listAuthUsers(1, 200).catch(() => ({ users: [] }))
+  for (const u of res?.users ?? []) {
+    if (u?.id && u?.email) map.set(u.id, u.email)
+  }
+
+  const missing = uniqueIds.filter((id) => !map.has(id)).slice(0, 20)
+  await Promise.all(
+    missing.map((id) =>
+      db
+        .getAuthUser(id)
+        .then((u) => {
+          if (u?.id && u?.email) map.set(u.id, u.email)
+        })
+        .catch(() => {})
+    )
+  )
+  return map
 }
 
 Deno.serve(async (req) => {
@@ -119,7 +183,8 @@ Deno.serve(async (req) => {
     switch (action) {
       case "overview": {
         const sinceDate = new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10)
-        const [overview, usageHistory, webhooks, opsErrors, auditLogs] = await Promise.all([
+        const since30dIso = new Date(Date.now() - 31 * 86400_000).toISOString()
+        const [overview, usageHistory, webhooks, opsErrors, auditLogs, recentSubs] = await Promise.all([
           db.rpc("admin_dashboard_overview"),
           db
             .get<any[]>(
@@ -141,11 +206,25 @@ Deno.serve(async (req) => {
               "admin_audit_logs?select=id,admin_email,action,target_type,target_id,reason,created_at&order=created_at.desc&limit=40"
             )
             .catch(() => []),
+          db
+            .get<any[]>(
+              `subscriptions?select=id,user_id,provider,status,plan_type,cancel_at_period_end,created_at,updated_at&or=(created_at.gte.${since30dIso},updated_at.gte.${since30dIso})&order=created_at.desc&limit=500`
+            )
+            .catch(() => []),
         ])
+
+        const dailyDays: string[] = Array.isArray(overview?.daily_series) && overview.daily_series.length > 0
+          ? overview.daily_series.map((d: any) => String(d.day))
+          : Array.from({ length: 30 }, (_, i) => {
+              const dt = new Date(Date.now() - (29 - i) * 86400_000)
+              return dt.toISOString().slice(0, 10)
+            })
+        const subscriptionSeries = buildSubscriptionSeries(recentSubs ?? [], dailyDays)
 
         return jsonResponse(
           {
             overview,
+            subscriptionSeries,
             usageHistory: usageHistory ?? [],
             webhooks: webhooks ?? [],
             opsErrors: opsErrors ?? [],
@@ -211,7 +290,8 @@ Deno.serve(async (req) => {
       case "search": {
         const rawQ = typeof body?.query === "string" ? body.query.trim().slice(0, 100) : ""
         const isUuidQuery = UUID_RE.test(rawQ)
-        const q = isUuidQuery ? rawQ : rawQ.replace(/[,().]/g, " ").trim()
+        const looksLikeEmail = rawQ.includes("@")
+        const q = isUuidQuery ? rawQ : rawQ.replace(/[,()]/g, " ").trim()
         const targetType = typeof body?.targetType === "string" ? body.targetType.trim() : "all"
         const results: Record<string, any[]> = { users: [], matches: [], tournaments: [] }
 
@@ -223,19 +303,68 @@ Deno.serve(async (req) => {
 
         const tasks: Promise<void>[] = []
         if (targetType === "all" || targetType === "user") {
-          const filter = q
-            ? UUID_RE.test(q)
-              ? `&id=eq.${q}`
-              : `&or=(username.ilike.${escaped},display_name.ilike.${escaped})`
-            : ""
           tasks.push(
-            db
-              .get<any[]>(
-                `users?select=id,username,display_name,subscription_tier,suspended_at,suspended_reason,created_at&deleted_at=is.null${filter}&order=created_at.desc&limit=20`
+            (async () => {
+              const lowerQ = q.toLowerCase()
+              const authRes = await db.listAuthUsers(1, 200).catch(() => ({ users: [] }))
+              const authUsers = authRes?.users ?? []
+              const emailMap = new Map<string, string>()
+              const emailMatchedIds: string[] = []
+              for (const au of authUsers) {
+                if (au?.id && au?.email) {
+                  emailMap.set(au.id, au.email)
+                  if (!isUuidQuery && au.email.toLowerCase().includes(lowerQ)) {
+                    emailMatchedIds.push(au.id)
+                  }
+                }
+              }
+
+              const safeTextQ = q.replace(/[.]/g, " ").trim()
+              const textEscaped = encodeURIComponent(`%${safeTextQ.replace(/[%_]/g, "\\$&")}%`)
+
+              const orClauses: string[] = []
+              if (isUuidQuery) {
+                orClauses.push(`id.eq.${q}`)
+              } else {
+                if (safeTextQ.length >= 2 && !looksLikeEmail) {
+                  orClauses.push(`username.ilike.${textEscaped}`, `display_name.ilike.${textEscaped}`)
+                } else if (safeTextQ.length >= 2) {
+                  orClauses.push(`username.ilike.${textEscaped}`, `display_name.ilike.${textEscaped}`)
+                }
+                if (emailMatchedIds.length > 0) {
+                  orClauses.push(`id.in.(${emailMatchedIds.slice(0, 20).join(",")})`)
+                }
+              }
+
+              if (orClauses.length === 0) {
+                results.users = []
+                return
+              }
+
+              const users = await db.get<any[]>(
+                `users?select=id,username,display_name,subscription_tier,suspended_at,suspended_reason,created_at&deleted_at=is.null&or=(${orClauses.join(",")})&order=created_at.desc&limit=20`
               )
-              .then((d) => {
-                results.users = d ?? []
-              })
+
+              const missingIds = (users ?? [])
+                .map((u) => u.id)
+                .filter((id) => id && !emailMap.has(id))
+                .slice(0, 20)
+              await Promise.all(
+                missingIds.map((id) =>
+                  db
+                    .getAuthUser(id)
+                    .then((au) => {
+                      if (au?.id && au?.email) emailMap.set(au.id, au.email)
+                    })
+                    .catch(() => {})
+                )
+              )
+
+              results.users = (users ?? []).map((u) => ({
+                ...u,
+                email: emailMap.get(u.id) ?? null,
+              }))
+            })()
           )
         }
         if (targetType === "all" || targetType === "match") {
@@ -273,6 +402,106 @@ Deno.serve(async (req) => {
 
         await Promise.all(tasks)
         return jsonResponse({ results }, 200, corsHeaders)
+      }
+
+      case "day_details": {
+        const day = typeof body?.day === "string" ? body.day.trim() : ""
+        const kind = typeof body?.kind === "string" ? body.kind.trim() : ""
+        if (!DAY_RE.test(day)) {
+          throw new AppError(400, "Invalid day format (expected YYYY-MM-DD).")
+        }
+        const allowedKinds = new Set(["users", "matches", "tournaments", "subscriptions", "cancellations"])
+        if (!allowedKinds.has(kind)) {
+          throw new AppError(400, "Invalid day_details kind.")
+        }
+
+        const startIso = `${day}T00:00:00.000Z`
+        const nextDay = new Date(`${day}T00:00:00.000Z`)
+        nextDay.setUTCDate(nextDay.getUTCDate() + 1)
+        const endIso = nextDay.toISOString()
+
+        if (kind === "users") {
+          const rows = await db.get<any[]>(
+            `users?select=id,username,display_name,subscription_tier,suspended_at,created_at&created_at=gte.${startIso}&created_at=lt.${endIso}&order=created_at.desc&limit=100`
+          )
+          const emailMap = await fetchAuthEmailMap(db, (rows ?? []).map((r) => r.id))
+          return jsonResponse(
+            {
+              day,
+              kind,
+              items: (rows ?? []).map((r) => ({ ...r, email: emailMap.get(r.id) ?? null })),
+            },
+            200,
+            corsHeaders
+          )
+        }
+
+        if (kind === "matches") {
+          const rows = await db.get<any[]>(
+            `matches?select=id,sport_type,status,court,participants,created_at&created_at=gte.${startIso}&created_at=lt.${endIso}&order=created_at.desc&limit=100`
+          )
+          return jsonResponse({ day, kind, items: rows ?? [] }, 200, corsHeaders)
+        }
+
+        if (kind === "tournaments") {
+          const rows = await db.get<any[]>(
+            `tournaments?select=id,name,sport_type,status,created_at&created_at=gte.${startIso}&created_at=lt.${endIso}&order=created_at.desc&limit=100`
+          )
+          return jsonResponse({ day, kind, items: rows ?? [] }, 200, corsHeaders)
+        }
+
+        if (kind === "subscriptions") {
+          const rows = await db.get<any[]>(
+            `subscriptions?select=id,user_id,provider,status,plan_type,current_period_end,cancel_at_period_end,created_at,updated_at&created_at=gte.${startIso}&created_at=lt.${endIso}&order=created_at.desc&limit=100`
+          )
+          const userIds = (rows ?? []).map((r) => r.user_id).filter(Boolean)
+          const [usersData, emailMap] = await Promise.all([
+            userIds.length
+              ? db.get<any[]>(`users?select=id,username,display_name&id=in.(${userIds.join(",")})`)
+              : Promise.resolve([]),
+            fetchAuthEmailMap(db, userIds),
+          ])
+          const userMap = new Map((usersData ?? []).map((u: any) => [u.id, u]))
+          return jsonResponse(
+            {
+              day,
+              kind,
+              items: (rows ?? []).map((r) => ({
+                ...r,
+                username: userMap.get(r.user_id)?.username ?? null,
+                email: emailMap.get(r.user_id) ?? null,
+              })),
+            },
+            200,
+            corsHeaders
+          )
+        }
+
+        // cancellations
+        const rows = await db.get<any[]>(
+          `subscriptions?select=id,user_id,provider,status,plan_type,current_period_end,cancel_at_period_end,created_at,updated_at&or=(status.in.(canceled,expired),cancel_at_period_end.eq.true)&updated_at=gte.${startIso}&updated_at=lt.${endIso}&order=updated_at.desc&limit=100`
+        )
+        const userIds = (rows ?? []).map((r) => r.user_id).filter(Boolean)
+        const [usersData, emailMap] = await Promise.all([
+          userIds.length
+            ? db.get<any[]>(`users?select=id,username,display_name&id=in.(${userIds.join(",")})`)
+            : Promise.resolve([]),
+          fetchAuthEmailMap(db, userIds),
+        ])
+        const userMap = new Map((usersData ?? []).map((u: any) => [u.id, u]))
+        return jsonResponse(
+          {
+            day,
+            kind,
+            items: (rows ?? []).map((r) => ({
+              ...r,
+              username: userMap.get(r.user_id)?.username ?? null,
+              email: emailMap.get(r.user_id) ?? null,
+            })),
+          },
+          200,
+          corsHeaders
+        )
       }
 
       case "suspend_user": {

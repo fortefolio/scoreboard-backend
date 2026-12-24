@@ -116,7 +116,7 @@ BEGIN
         RAISE EXCEPTION 'Expected 1 collapsed basketball notification, got %', v_bb_notif_count;
     END IF;
 
-    IF v_bb_collapse_key IS DISTINCT FROM ('match_' || v_bb_match_id::text || '_live') THEN
+    IF v_bb_collapse_key IS DISTINCT FROM ('match_' || v_bb_match_id::text) THEN
         RAISE EXCEPTION 'Unexpected collapse_key: %', v_bb_collapse_key;
     END IF;
 
@@ -153,7 +153,7 @@ BEGIN
     SET scores = '{"current":{"home":0,"away":0},"football":{"goals":[0,0],"period":"1ª Parte","elapsed_seconds":120,"is_clock_running":true,"yellow_cards":{"home":0,"away":1},"red_cards":{"home":0,"away":0}}}'::jsonb
     WHERE id = v_null_init_match_id;
 
-    SELECT COUNT(*), MAX(title)
+    SELECT COUNT(*), MAX(title || '|' || body)
     INTO v_user_follow_notif_count, v_card_title
     FROM public.notifications
     WHERE user_id = v_user_follower_id AND (data->>'match_id') = v_null_init_match_id::text;
@@ -162,8 +162,8 @@ BEGIN
         RAISE EXCEPTION 'Expected 1 user-follow card notification, got %', v_user_follow_notif_count;
     END IF;
 
-    IF v_card_title IS DISTINCT FROM 'Yellow Card: Famalicão' THEN
-        RAISE EXCEPTION 'Expected Yellow Card: Famalicão, got %', v_card_title;
+    IF v_card_title NOT LIKE 'Benfica - Famalicão|%Yellow Card · Famalicão%' THEN
+        RAISE EXCEPTION 'Expected Benfica - Famalicão with Yellow Card · Famalicão, got %', v_card_title;
     END IF;
 
     -- 7. Football period_change event preserves string period ('2ª Parte') instead of resetting to 1

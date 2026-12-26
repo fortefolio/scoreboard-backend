@@ -34,7 +34,7 @@ BEGIN
     WHERE id = v_match_id;
 
     INSERT INTO public.tournaments (id, organizer_id, name, sport_type, status)
-    VALUES (v_tournament_id, v_user_id, 'RLS CI Cup', 'Padel', 'upcoming');
+    VALUES (v_tournament_id, v_user_id, 'RLS CI Cup', 'Padel', 'scheduled');
 
     UPDATE public.tournaments
     SET status = 'ongoing'
@@ -70,7 +70,7 @@ BEGIN
     v_failed := false;
     BEGIN
         INSERT INTO public.tournaments (id, organizer_id, name, sport_type, status)
-        VALUES (gen_random_uuid(), v_suspended_id, 'Blocked Cup', 'Padel', 'upcoming');
+        VALUES (gen_random_uuid(), v_suspended_id, 'Blocked Cup', 'Padel', 'scheduled');
     EXCEPTION WHEN insufficient_privilege THEN
         v_failed := true;
     END;

@@ -33,14 +33,20 @@ function createRestClient(supabaseUrl: string, serviceRoleKey: string) {
     path: string,
     init: RequestInit = {}
   ): Promise<T> {
-    const res = await fetch(`${supabaseUrl}${path}`, {
-      ...init,
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        ...baseHeaders,
-        ...(init.headers || {}),
-      },
-    })
+    let res: Response
+    try {
+      res = await fetch(`${supabaseUrl}${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(9000),
+        headers: {
+          ...baseHeaders,
+          ...(init.headers || {}),
+        },
+      })
+    } catch (err) {
+      console.error("[admin-api] fetch failed:", path.split("?")[0], err)
+      throw err
+    }
     const text = await res.text()
     let parsed: any = null
     if (text) {

@@ -1,5 +1,6 @@
 // supabase/functions/admin-api/index.ts
 import { timingSafeEqual } from "../_shared/auth.ts"
+import { verifyCfAccessJwt } from "../_shared/cfAccess.ts"
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts"
 import { AppError, handleEdgeError, jsonError, jsonResponse } from "../_shared/errors.ts"
 
@@ -158,13 +159,37 @@ Deno.serve(async (req) => {
   const corsHeaders = getCorsHeaders(req)
 
   try {
+    const cfTeamDomain = (Deno.env.get("CF_ACCESS_TEAM_DOMAIN") ?? "").trim()
+    const cfAud = (Deno.env.get("CF_ACCESS_AUD") ?? "").trim()
+    const cfAllowedEmails = Deno.env.get("ADMIN_ALLOWED_EMAILS") ?? ""
+    const requireCfJwt = (Deno.env.get("ADMIN_REQUIRE_CF_JWT") ?? "").toLowerCase() === "true"
+    const cfJwt = req.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? ""
+
     const expectedSecret = Deno.env.get("ADMIN_API_SECRET") ?? ""
     const providedSecret = req.headers.get("X-Admin-Secret") ?? ""
-    if (!expectedSecret || !providedSecret || !timingSafeEqual(expectedSecret, providedSecret)) {
-      return jsonError(401, "Unauthorized admin request", corsHeaders)
+
+    let adminEmail: string | null = null
+
+    if (cfTeamDomain && cfAud && cfJwt) {
+      const verified = await verifyCfAccessJwt(cfJwt, cfTeamDomain, cfAud, cfAllowedEmails)
+      if (!verified.ok) {
+        return jsonError(verified.status, verified.error, corsHeaders)
+      }
+      adminEmail = verified.email
+    } else if (requireCfJwt) {
+      return jsonError(401, "Missing Cloudflare Access token", corsHeaders)
     }
 
-    const adminEmail = (req.headers.get("X-Admin-Email") ?? "unknown-admin").trim().slice(0, 200)
+    if (!requireCfJwt) {
+      if (!expectedSecret || !providedSecret || !timingSafeEqual(expectedSecret, providedSecret)) {
+        return jsonError(401, "Unauthorized admin request", corsHeaders)
+      }
+    }
+
+    // Prefer email derived from the verified JWT; fall back to X-Admin-Email only before CF secrets are configured.
+    if (!adminEmail) {
+      adminEmail = (req.headers.get("X-Admin-Email") ?? "unknown-admin").trim().slice(0, 200)
+    }
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? ""
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     const db = createRestClient(supabaseUrl, serviceRoleKey)

@@ -1,20 +1,9 @@
 // supabase/functions/admin-api/index.ts
+import { timingSafeEqual } from "../_shared/auth.ts"
 import { getCorsHeaders, handleCorsPreflight } from "../_shared/cors.ts"
 import { AppError, handleEdgeError, jsonError, jsonResponse } from "../_shared/errors.ts"
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder()
-  const aBytes = enc.encode(a)
-  const bBytes = enc.encode(b)
-  if (aBytes.length !== bBytes.length) return false
-  let diff = 0
-  for (let i = 0; i < aBytes.length; i++) {
-    diff |= aBytes[i] ^ bBytes[i]
-  }
-  return diff === 0
-}
 
 function requireReason(raw: unknown): string {
   const reason = typeof raw === "string" ? raw.trim() : ""
@@ -61,8 +50,11 @@ function createRestClient(supabaseUrl: string, serviceRoleKey: string) {
       }
     }
     if (!res.ok) {
-      const msg = parsed?.message || parsed?.msg || parsed?.error || `HTTP ${res.status}`
-      throw new AppError(res.status >= 500 ? 502 : res.status, msg)
+      console.error("[admin-api] upstream error:", res.status, parsed ?? text.slice(0, 500))
+      throw new AppError(
+        res.status >= 500 ? 502 : res.status,
+        "Upstream database request failed."
+      )
     }
     return parsed as T
   }

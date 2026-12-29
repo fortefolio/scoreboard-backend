@@ -205,6 +205,73 @@ export async function createVapidAuthHeader(
   return `vapid t=${unsigned}.${bytesToBase64Url(sig)}, k=${vapid.publicKey}`;
 }
 
+const EXACT_PUSH_HOSTS = new Set([
+  "fcm.googleapis.com",
+  "updates.push.services.mozilla.com",
+]);
+
+const SUFFIX_PUSH_HOSTS = [
+  "push.services.mozilla.com",
+  "push.apple.com",
+  "notify.windows.com",
+];
+
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const MAX_ERROR_BODY_BYTES = 512;
+
+export function isAllowedWebPushEndpoint(rawEndpoint: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawEndpoint);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== "443") return false;
+
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  if (host.startsWith("[") || host.includes(":") || IPV4_LITERAL_RE.test(host)) {
+    return false;
+  }
+
+  if (EXACT_PUSH_HOSTS.has(host)) return true;
+  return SUFFIX_PUSH_HOSTS.some(
+    (domain) => host === domain || host.endsWith(`.${domain}`)
+  );
+}
+
+async function readBoundedErrorDetail(res: Response): Promise<string> {
+  try {
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (total < MAX_ERROR_BODY_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const remaining = MAX_ERROR_BODY_BYTES - total;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(slice);
+        total += slice.byteLength;
+      }
+      await reader.cancel().catch(() => {});
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return new TextDecoder().decode(merged);
+    }
+    return (await res.text()).slice(0, MAX_ERROR_BODY_BYTES);
+  } catch {
+    return "";
+  }
+}
+
 export async function sendWebPushNotification(
   subscriptionJson: string,
   payload: string,
@@ -218,6 +285,14 @@ export async function sendWebPushNotification(
         ok: false,
         invalidToken: true,
         error: "WebPush error (invalid subscription payload)",
+      };
+    }
+
+    if (!isAllowedWebPushEndpoint(sub.endpoint)) {
+      return {
+        ok: false,
+        invalidToken: true,
+        error: "WebPush error (disallowed endpoint)",
       };
     }
 
@@ -236,13 +311,16 @@ export async function sendWebPushNotification(
         Urgency: "high",
       },
       body,
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
     });
 
     if (res.ok) {
+      await res.body?.cancel().catch(() => {});
       return { ok: true, statusCode: res.status };
     }
 
-    const detail = await res.text().catch(() => "");
+    const detail = await readBoundedErrorDetail(res);
     return {
       ok: false,
       statusCode: res.status,

@@ -270,7 +270,7 @@ serve(async (req) => {
     }
   } catch (err) {
     console.error(`Error processing webhook event ${event.type}:`, err)
-    await logWebhookEvent(supabase, {
+    await logWebhookEvent(supabaseClient, {
       provider: "stripe",
       eventId: event.id,
       eventType: event.type,
@@ -281,8 +281,8 @@ serve(async (req) => {
   }
 
   await Promise.all([
-    trackDailyUsage(supabase, "stripe_webhooks"),
-    logWebhookEvent(supabase, {
+    trackDailyUsage(supabaseClient, "stripe_webhooks"),
+    logWebhookEvent(supabaseClient, {
       provider: "stripe",
       eventId: event.id,
       eventType: event.type,

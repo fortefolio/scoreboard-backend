@@ -68,7 +68,7 @@ export function isAllowedReturnUrl(rawUrl: string): boolean {
     if (parsed.protocol === "https:") {
       return true;
     }
-    const env = (Deno.env.get("ENVIRONMENT") ?? "development").toLowerCase();
+    const env = (Deno.env.get("ENVIRONMENT") ?? "production").toLowerCase();
     if (
       env !== "production" &&
       env !== "staging" &&

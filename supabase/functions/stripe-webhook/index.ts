@@ -38,6 +38,25 @@ serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
   )
 
+  // Skip already-processed events so Stripe replays cannot overwrite newer subscription state.
+  if (event.id) {
+    const { data: existingEvent, error: existingErr } = await supabaseClient
+      .from("webhook_events")
+      .select("id")
+      .eq("provider", "stripe")
+      .eq("event_id", event.id)
+      .eq("status", "processed")
+      .maybeSingle()
+
+    if (!existingErr && existingEvent) {
+      console.log(`[stripe-webhook] Skipping duplicate processed event ${event.id}`)
+      return new Response(JSON.stringify({ received: true, duplicate: true }), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      })
+    }
+  }
+
   const syncUserTier = async (userId: string) => {
     // Check if user has any active or trialing subscriptions
     const { data: subs, error: subsErr } = await supabaseClient

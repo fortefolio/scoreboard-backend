@@ -19,7 +19,9 @@ BEGIN
     INSERT INTO public.users (id, email, username, subscription_tier, suspended_at) VALUES
         (v_user_id, 'rls_ok@test.local', 'rls_ok_ci', 'pro', NULL),
         (v_suspended_id, 'rls_suspended@test.local', 'rls_susp_ci', 'free', now())
-    ON CONFLICT (id) DO NOTHING;
+    ON CONFLICT (id) DO UPDATE SET
+        subscription_tier = EXCLUDED.subscription_tier,
+        suspended_at = EXCLUDED.suspended_at;
 
     -- 1. Normal authenticated user can create & update matches and tournaments
     PERFORM set_config('request.jwt.claim.sub', v_user_id::text, true);

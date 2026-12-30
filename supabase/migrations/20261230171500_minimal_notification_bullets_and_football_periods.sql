@@ -169,6 +169,7 @@ BEGIN
     ELSIF v_sport_slug IN (''football'', ''futsal'') AND TG_OP = ''UPDATE'' THEN
         v_quarter_changed := (
             (NEW.scores->''football''->>''period'') IS DISTINCT FROM (OLD.scores->''football''->>''period'')
+            AND (OLD.scores->''football''->>''period'') IS NOT NULL
             AND (NEW.scores->''football''->>''period'') IS NOT NULL
         );
     END IF;'

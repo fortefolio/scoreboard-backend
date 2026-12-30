@@ -202,6 +202,33 @@ BEGIN
         );
     END IF;
 
+    -- Treat Football/Futsal score decrements (-1 corrections) as non-milestone live updates
+    -- so they don't stick in history as a stale "Score: X–Y" line.
+    IF position('OR (v_sport_slug IN (''football'', ''futsal'') AND (v_games_or_points_changed OR v_cards_changed))' IN v_def) > 0 THEN
+        v_def := replace(
+            v_def,
+            'OR (v_sport_slug IN (''football'', ''futsal'') AND (v_games_or_points_changed OR v_cards_changed))',
+            'OR (v_sport_slug IN (''football'', ''futsal'') AND (v_event_kind = ''goal'' OR v_cards_changed))'
+        );
+    END IF;
+
+    -- When a Football/Futsal goal is undone (-1), replace the previous goal line instead of stacking a duplicate.
+    IF position('IF v_prev_is_live AND jsonb_array_length(v_prev_history) > 0 THEN' IN v_def) > 0 THEN
+        v_def := replace(
+            v_def,
+            'IF v_prev_is_live AND jsonb_array_length(v_prev_history) > 0 THEN',
+            'IF (
+            v_prev_is_live
+            OR (
+                v_sport_slug IN (''football'', ''futsal'')
+                AND v_event_kind = ''score_update''
+                AND (v_new_s1 < v_eff_old_s1 OR v_new_s2 < v_eff_old_s2)
+                AND COALESCE(v_existing_data->>''event_kind'', '''') = ''goal''
+            )
+        ) AND jsonb_array_length(v_prev_history) > 0 THEN'
+        );
+    END IF;
+
     EXECUTE v_def;
 END;
 $$;
